@@ -1,0 +1,14 @@
+# Local secrets (API keys). Never commit.
+.env/
+.env
+
+# Python
+__pycache__/
+*.pyc
+
+# Lean / Rocq build output from local formalization runs
+.lake/
+*.vo
+*.vok
+*.vos
+*.glob

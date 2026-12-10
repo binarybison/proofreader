@@ -1,185 +1,125 @@
 ---
-description: End-to-end Proofreader pass on a paper. Evaluates, audits flagged proofs (one per result), hunts counterexamples in fresh subagents, stress-tests findings via fresh defender + arbiter subagents, and writes the results into a structured report directory.
-argument-hint: <paper.pdf> [mode=rigorous|adversarial] [format=markdown|latex] [out=<dir>]
+description: End-to-end Proofreader pass on a paper. Evaluates, audits flagged proofs (one per result), hunts counterexamples in fresh subagents, optionally formalizes results in Lean or Rocq on a foundational library, stress-tests findings via fresh defender + arbiter subagents, and writes the results into a structured report directory.
+argument-hint: <paper.pdf|.tex> [mode=adversarial|rigorous] [format=markdown|latex|html|pdf] [out=<dir>] [formalize=off|lean|rocq] [library=<path|name>] [targets=flagged|all|<labels>] [hunt=auto|full|audit] [budget=<minutes>] [total_budget=<minutes>] [fetch=yes|no|ask] [domain=<pack>[,<pack>]]
 ---
 
 # /proofread
 
-Run the full Proofreader pipeline on a single paper. User argument: `$ARGUMENTS` (typically a path to a PDF or a paper title). Parse out optional `mode=adversarial` (default `rigorous`), `format=latex` (default `markdown` for writeup-finding outputs), and `out=<dir>` (default `proofreader-report/` in the user's working directory).
+Run the full Proofreader pipeline on `$ARGUMENTS` (paper `.pdf` or `.tex` path plus optional settings):
 
-## Pipeline structure
+| Setting | Default | Meaning |
+|---|---|---|
+| `mode` | `adversarial` | `adversarial` widens triage and breaks arbiter ties against the paper; `rigorous` gives reviewer tone and fair tie-breaking. |
+| `format` | `markdown` | Format for finding briefs and formalization review: `markdown`, `latex`, `html`, or `pdf` (`.tex` kept; `report.md` stays Markdown). |
+| `out` | `proofreader-report/` | Report directory. |
+| `formalize` | `off` | `lean` or `rocq` enables Stage 3b formalization. |
+| `library` | — | Foundational library path (e.g. `~/lean/my-rt-library`) or name (e.g. `prosa` in active opam switch). |
+| `targets` | `flagged` | Results to formalize: `flagged`, `all`, or comma-separated labels. |
+| `hunt` | `auto` | Counterexample hunts on flagged results: `auto` (full if audit found a falsifiable issue, short elsewhere), `full` (full on all flagged), `audit` (only where audit found a falsifiable issue). |
+| `budget` | — | Soft minutes per open-ended subagent (`find-counterexample`, `formalize-result`). |
+| `total_budget` | — | Soft total wall-clock minutes; caps subagent budgets and sheds unstarted hunts/formalizations to finish Stage 4 and `report.md`. |
+| `fetch` | `yes` | Whether subagents may fetch cited open-access web sources: `yes`, `no` (e.g. for a confidential draft), or `ask` (ask once at plan confirmation). |
+| `domain` | — | Comma-separated domain pack(s) from `audit-proof/domain-packs/`, or `none`. Unset: auto-detected via `detection_hints`. |
 
-| Stage | Form | Granularity | Why |
+Read defaults for unset options from the YAML frontmatter of `.claude/proofreader.local.md` in the working directory first, by exact path (hidden-file-skipping searches miss it).
+
+If `formalize` is on with no `library`, ask the user which library to use (naming obvious candidates, and `/proofreader-setup` to find, build and save one); only formalize from scratch if explicitly requested.
+
+## Pipeline
+
+| Stage | Form | Runs on | Purpose |
 |---|---|---|---|
-| 1. evaluate-paper | inline skill | 1× per paper | Breadth-first inventory of every formal result. Shared context with the orchestrator. |
-| 2. audit-proof | inline skill | **1× per flagged result** | Deep audit; mirrors the original pipeline's per-result invocation. Stays in main context so the user can follow along. |
-| 3. find-counterexample | **subagent** | 1× per likely-flawed audit | Long, agentic, Python-heavy. Isolated to keep its noise out of main context. |
-| 4. stress-test-defense | **two subagents** | 1× per result with CX or `likely_flawed`+ audit | Defender and arbiter each run in fresh isolated contexts for genuine independence. |
-| 5. writeup-finding | inline skill | 1× per confirmed finding | Synthesizes prior outputs already in main context into the final brief. |
+| 0. `prepare-paper-context` | inline skill | paper | Full text (`paper.md`, OCR inline) + result index (`paper-context.md`). |
+| 1. `evaluate-paper` | inline skill | paper | All formal results with first-pass verdicts + `model-map.md`. |
+| 2. `audit-proof` | inline skill | each flagged result | Deep audit (visible inline). |
+| 3. `find-counterexample` | subagent | flagged results, per `hunt` | Isolated agentic Python hunt. |
+| 3b. `formalize-result` + `review-formal-statement` | two subagents | targets (if `formalize` on; unflagged start after Stage 1) | Kernel-checked proof/refutation on library + independent statement review (refutation promotes result to flagged). |
+| 4. `defend-finding` + `arbitrate-finding` | two subagents | every flagged result | Independent defender/arbiter adjudication. |
+| 5. `writeup-finding` (+ `writeup-formalization`) | inline skill | confirmed findings (+ `formal/`) | Author briefs and formalization review. |
+
+Defender, arbiter, and statement reviewer run as separate fresh subagents for structural independence; counterexample hunt and formalization run as subagents to isolate noisy iteration.
 
 ## Report directory
 
-`/proofread` writes all stage outputs into a single directory in the user's working directory. Default: `proofreader-report/`. The user may override with `out=<path>`. If the directory already exists, ask the user before overwriting — typical resolutions are to rename the old one (`proofreader-report-v1/`) or pass an explicit `out=` flag.
-
-Layout:
-
 ```
 proofreader-report/
-├── report.md                       # top-level summary (final assembly)
-├── paper-context.md                # prepare-paper-context output, if invoked
-├── evaluation.md                   # Stage 1: evaluate-paper output
-├── audits/<label>.md               # Stage 2: per-result audit (one per flagged result)
-├── counterexamples/
-│   ├── <label>.md                  # Stage 3: CX investigation report
-│   └── <label>-*.py                # Stage 3: verification scripts (independently runnable)
-├── defenses/<label>.md             # Stage 4: defender output
-├── arbiters/<label>.md             # Stage 4: arbiter output
-└── findings/<label>.<ext>          # Stage 5: confirmed-finding briefs (Markdown or LaTeX)
+├── report.md                       # top-level summary
+├── paper.md                        # Stage 0: full paper text, OCR inline
+├── paper-context.md                # Stage 0: index, notation, OCR records
+├── evaluation.md                   # Stage 1
+├── model-map.md                    # Stage 1: precise model + later additions
+├── audits/<label>.md               # Stage 2
+├── counterexamples/<label>.md      # Stage 3 report
+├── counterexamples/<label>-*.py    # Stage 3 verification scripts
+├── formal/                         # Stage 3b: Model.*, Helpers.*, <Module>/ (Statement, Check, report.md, review.md)
+├── defenses/<label>.md             # Stage 4
+├── arbiters/<label>.md             # Stage 4
+├── findings/<label>.<ext>          # Stage 5
+└── formalization-review.<ext>      # Stage 5 (if formalization ran)
 ```
 
-`<label>` slugs must be filesystem-safe — convert paper-result labels (`Theorem 3`, `Lemma 4.2`) to lowercase-hyphenated form (`theorem-3`, `lemma-4-2`).
+`<label>` is lowercase-hyphenated (`Theorem 3` → `theorem-3`, `Lemma 4.2` → `lemma-4-2`). If `out` exists, ask before overwriting (e.g. rename old to `…-v1/` or change `out=`). `report.md` and `findings/` are the deliverables; the rest serves `/diff-proofread` incremental reuse.
 
-Two audiences for the persisted artifacts:
+## Before launching
 
-- **The author.** Deliverables (`report.md`, `findings/`) are what they keep and share. Intermediates (`audits/`, `defenses/`, `arbiters/`) are an evidence trail — useful when a coauthor or future-you disputes a verdict, or when a finding is contested and the audit chain needs to be re-examined.
-- **`/diff-proofread`.** When run against two report directories from successive draft revisions, it reuses unchanged audits and computes verdict transitions between versions cheaply. This is the structural reason audits are persisted per-result.
+Present a short plan and wait for confirmation (unless `confirm` was passed):
+- stages and approximate counts (evaluate, audit ~N, hunt ~M full / ~Q short, formalize ~F with `<prover>` on `<library>`, stress-test flagged, writeup confirmed);
+- note that cost and wall-clock time vary widely and are dominated by Stages 3, 3b, and 4 (do not invent token/time estimates);
+- **preflight** when `formalize` is on: test-compile a two-line file importing one library module, in a temporary directory, with `formalize-result`'s check command. On failure, show the error and offer `formalize=off` or stopping to run `/proofreader-setup`, so a broken toolchain costs seconds, not most of a run;
+- if no `.claude/proofreader.local.md` exists, add one line suggesting `/proofreader-setup` to check tools and save standing settings;
+- if `fetch` is `ask`, ask once whether `defend-finding` and `verify-restatement` may fetch open-access cited sources (`fetch: yes` or `fetch: no` passed to subagents; respect double-blind/confidentiality declines).
 
-Intermediates that *don't* go to disk: the per-skill conversation context (what the orchestrator passes between stages inline) stays in the parent conversation only. The persisted files duplicate that for cross-session, multi-author, and diff use cases.
+With `confirm` (unattended): ask nothing, treat `fetch=ask` as `no` (note in `report.md`), write to next free `<out>-2/`, `<out>-3/`, … if `out` exists, skip Stage 3b if `formalize` is on without `library` or the preflight compile fails, and log choices under *Problems encountered*.
 
 ## Execution
 
-### Cost-discipline preamble
+Announce each stage and subagent outcome; if a stage yields no candidates, say so and advance; if a subagent fails or omits its report, report the failure explicitly.
 
-Before launching, give the user a one-line plan and wait for confirmation, unless the user invoked with explicit `confirm`:
+### Dispatching subagents (fresh context, no conversation history)
+- **Claude Code**: `Agent` tool with `subagent_type` = agent name.
+- **Codex**: `spawn_agent` with `agent_type` = agent name and `fork_turns: "none"` (older: `fork_context: false`); collect via `wait_agent`.
+- **OpenCode**: `subagent` tool with agent ID; wait for completion message.
+- **Antigravity**: `invoke_subagent` with `TypeName` = agent name; report arrives via message.
 
-> *"Plan: evaluate the paper, audit ~N likely-flagged proofs (one call each), hunt counterexamples on ~M (in subagents), stress-test confirmed findings via fresh defender + arbiter subagents, write up. Expect this to take a while and use a non-trivial amount of tokens — the counterexample subagent iterates Python verification scripts agentically, and the audit / defender / arbiter calls scale with the number of flagged results. Proceed?"*
+### Briefing subagents
+Pass all required inputs, `mode`, output path, and (for hunts/formalization) `budget` + start time (pick and log a default `budget` when unset so open-ended work has a bound). Do not override reasoning effort—subagents inherit the session's effort setting.
 
-Do not fabricate specific token-count or wall-time estimates. If the user asks for one, say honestly that the plugin does not yet have calibrated per-paper measurements and the agentic counterexample stage makes per-paper cost highly variable; suggest they monitor their provider's usage dashboard during the run, or invoke `evaluate-paper` alone first to see how many results would escalate to the more expensive stages.
+- **Managing `total_budget`**: record start time at Stage 0. Reserve ~20–25% of `total_budget` (at least ~5–10 min on short runs) for Stages 4–5 and `report.md`. Cap open-ended subagents at `min(budget, remaining_before_reserve)` (give reviewer, defender, and arbiter ~`budget/2` each). When pre-reserve time expires, stop new hunts/formalizations (prioritizing headline/high-severity targets), list skipped targets under *Open questions*, and finish Stage 4 + `report.md` (marking unadjudicated items `inconclusive` if completely out of time).
+- **Whole-paper rule**: pass paths to `paper.md` and the original paper plus target label/location (never excerpts alone). Pass `model-map.md` and domain-pack paths to every stage after Stage 1 *except* `review-formal-statement`. Append any *Model map additions* reported by later stages to `model-map.md`'s *Found later in the run* before subsequent dispatches.
+- **Scope boundary for independent subagents**: instruct `review-formal-statement`, `defend-finding`, and `arbitrate-finding` to read only the paper (`paper.md`, `paper-context.md`, original), named formal library (where applicable), and briefed files—never other results' audits/defenses/arbiters/findings, `evaluation.md`, or (for `review-formal-statement`) `Helpers.*`, `Check.*`, `report.md`, or `formal/` directory listings.
 
-### Stage 1: evaluate-paper
+### Stage 0 — `prepare-paper-context`
+Create `out`, run `prepare-paper-context`, and save `paper.md` (full text with inline `[OCR p.<n>]` equations) and `paper-context.md`.
 
-Create the report directory (default `proofreader-report/`, or the path passed via `out=`). If `prepare-paper-context` was run beforehand, save a copy of its output to `proofreader-report/paper-context.md`.
+### Stage 1 — `evaluate-paper`
+Select domain packs (`domain=`, `none`, or matching `detection_hints` in `audit-proof/domain-packs/`), record them in `report.md`, and run `evaluate-paper` on `paper.md` → `evaluation.md` + `model-map.md`. Flagged results = `uncertain`, `likely_flawed`, `flawed` (plus `likely_correct` in `adversarial` mode).
 
-Invoke the `evaluate-paper` skill on `$ARGUMENTS`. This is an inline call — the result lives in the main conversation context. After the skill returns, write the full output to `proofreader-report/evaluation.md`.
+### Stage 2 — `audit-proof` (once per flagged result)
+Run `audit-proof` inline with `paper.md`, label/location, Stage 1 notes, domain packs, `model-map.md`, and `fetch` → `audits/<label>.md`. Route hunts per `hunt`:
+- **Full hunt**: `Counterexample-falsifiable? yes` at `moderate`+ severity (or all flagged under `hunt=full`).
+- **Short hunt** (`hunt=auto` only): all other flagged results.
+- **No hunt** (`hunt=audit` only): results with no falsifiable issue (still proceed to Stage 4).
 
-From the output, identify *flagged* results — those with `verdict ∈ {uncertain, likely_flawed, flawed}`. This matches the precursor pipeline's escalation threshold. In `adversarial` mode, also escalate `likely_correct` to catch issues the rigorous threshold would miss.
+Every flagged result reaches Stage 4 adjudication.
 
-Announce: *"Stage 1 complete: N total results, K flagged for audit. Report directory: <path>"*
+### Stage 3 — `find-counterexample` (one subagent per hunt, parallelizable)
+Dispatch with `scope: full` (`budget`) or `scope: short` (`min(8, budget)`), `output_dir: <out>/counterexamples/`, saving reports to `counterexamples/<label>.md`. For any `proof_step_counterexample`, or a `no_counterexample` after a `likely_flawed` audit, brief Stage 4 that the open question is proof soundness (not result truth), passing the step counterexample if any. Never hunt a result twice in Stage 3 (only Stage 3b's stuck-goal loop may re-dispatch).
 
-### Stage 2: audit-proof per flagged result
+### Stage 3b — formalization (when `formalize` is on)
+Targets per `targets` (`flagged`, `all`, or label list). Keep one shared tree under `formal_root = <out>/formal/` with valid module names (`Lemma1`, `Theorem4`, `Eqs10_11`, no hyphens), shared `Model.*`/`Helpers.*`, and direct `<Dep>.Check` imports:
+- **Order & grouping**: start unflagged targets after Stage 1 in parallel with Stage 2; hold flagged targets until after Stage 3. Formalize lemmas before theorems; dispatch tightly coupled chains (or ~3–8 interdependent targets) to one `formalize-result` subagent, or pass all existing compiled modules across sequential waves. Limit concurrent memory-heavy builds and never let two concurrent subagents edit `Model.*` or `Helpers.*`.
+- **Per wave/target**:
+  1. Dispatch `formalize-result` → `<Module>/report.md`.
+  2. For each statement file (`Statement.*`, `Statement<N>.*`), dispatch an independent `review-formal-statement` (withholding `Helpers.*`, `Check.*`, `Witness.*`, `report.md`, and `formal/` listings) → `formal/<Module>/review.md` (`review<N>.md`).
+  3. Verify `Statement.*` and `Model.*` SHA-256 hashes match between formalizer report and reviewer report (re-review if `Model.*` or statement changed; unreviewed statements cannot inform Stage 4).
+- **Interpreting & promoting**: read outcomes through `review-formal-statement`'s implication table (`proved`+`stronger` establishes claim; `refuted`+`faithful` refutes it). Any `refuted` outcome on an **unflagged** result immediately promotes it to flagged: audit it (Stage 2) and run Stage 4 (skip Stage 3 hunt). Unflagged `open`/`not_formalized` targets go under *Open questions*.
+- **Stuck-goal → counterexample loop**: if `Statement.*` ends `open` or `proved_restricted` on a concrete mathematical obstruction (not a library/toolchain gap) with no counterexample yet, dispatch one targeted `find-counterexample` (`short` if unflagged, `full` if flagged) seeded with *Where it got stuck*, `Statement.*`, `Model.*`, and library path (at most once per result). A break promotes unflagged results to audit + Stage 4, or feeds Stage 4 for flagged results (optionally kernel-checking the witness if budget allows).
 
-For **each** flagged result, invoke the `audit-proof` skill inline. One audit per result, mirroring the precursor pipeline's per-result invocation.
+### Stage 4 — `defend-finding`, then `arbitrate-finding` (every flagged result)
+Dispatch `defend-finding` (with `paper.md`, `paper-context.md`, original file, audit, CX report, formal report/review, `model-map.md`, packs, `mode`, `fetch`, budget and start time) → `defenses/<label>.md`; once it returns, dispatch `arbitrate-finding` in a separate subagent with the same inputs plus the defender's Markdown (never its trace) → `arbiters/<label>.md`. Append both agents' *Model map additions*. Defenders across results may run in parallel.
 
-Inputs for each audit:
-- The result statement.
-- The verbatim proof text (extracted by Stage 1).
-- The system model and notation (extracted by Stage 1).
-- The Phase-1 concern level and notes.
+### Stage 5 & Final assembly
+Run `writeup-finding` inline for each `true_positive` / `likely_true_positive` → `findings/<label>.<ext>`. If formalization ran, run `writeup-formalization` → `formalization-review.<ext>`. Assemble `report.md` from `writeup-finding/references/report-template.md` (setting `pdf_text_with_ocr` and filling the OCR section if any verdict rests on OCR'd math).
 
-Audits stay in the main conversation. They're cheap to display and the user benefits from following along.
-
-After each audit returns, write the full audit Markdown to `proofreader-report/audits/<label>.md`. The persisted per-result file is what `/diff-proofread` will reuse on a subsequent revision pass when the proof text is unchanged.
-
-Announce progress: *"Stage 2: auditing Theorem 3 (1/K)…"* as you go.
-
-After all audits, identify:
-- **CX candidates**: any flagged audit (verdict `uncertain`, `likely_flawed`, or `flawed`) with at least one issue marked `Counterexample-falsifiable? yes` and `severity ≥ moderate`. **`uncertain` results are included** — a concern the audit could not resolve from the proof text is exactly what a counterexample hunt is for.
-- **Stress-test-only candidates**: flagged audits with no falsifiable issue (no useful CX attack surface) — skip CX, but still run defender + arbiter.
-
-**Every flagged result reaches the arbiter.** Whether a result ends up with a constructed counterexample, a counterexample hunt that found nothing, or no falsifiable issue at all, it proceeds to Stage 4 (defender + arbiter) for a final true/false-positive verdict. The pipeline does **not** "recommend a proof rewrite and stop": a flagged result is only ever resolved by an arbiter verdict (`true_positive` / `likely_true_positive` / `likely_false_positive` / `false_positive`) or an explicit `inconclusive`. This guarantees no flagged result is silently dropped without adjudication — even when the arbiter is very likely to find no problem, the run is recorded so the verdict is auditable and the result is not left in limbo.
-
-### Stage 3: find-counterexample (subagent, per CX candidate)
-
-For each CX candidate, dispatch the `find-counterexample` agent via the Agent tool. **Each is a separate subagent invocation** — independent investigations, independent contexts.
-
-Pass `output_dir: proofreader-report/counterexamples/` in the dispatcher prompt so the subagent's verification scripts are written there (rather than the working directory). The script convention becomes `proofreader-report/counterexamples/<label>-<attack-surface>.py`.
-
-If multiple CX candidates exist and they're truly independent, dispatch them in parallel (one Agent tool call per candidate in the same message). If there's only one, dispatch it alone.
-
-Each subagent returns a Markdown counterexample report. Write the returned Markdown to `proofreader-report/counterexamples/<label>.md` and keep a copy in the conversation context for downstream stages.
-
-Announce: *"Stage 3: dispatched N counterexample subagents…"* and report each result as it returns.
-
-#### CX failure → tighter audit re-pass
-
-If a `find-counterexample` subagent returns `outcome: no_counterexample` for an audit that was `likely_flawed`, this is a strong signal that the audit was wrong about result-falsity but may still be right about proof-unsoundness. **Do not silently move on.** Specifically:
-
-1. Re-classify the audit's two-axis verdict to **`result_truth: likely_true`** and **`proof_soundness: unsound` or `unsound_but_recoverable`** (whichever fits the audit's evidence).
-2. Re-invoke `audit-proof` inline on the same result with a tighter brief: "The counterexample search failed — the result is probably true. Focus your re-audit on *proof soundness*: which specific step is invalid, and what alternative argument (standard prior result, restricted-quantifier substitution, etc.) would establish the claim?" This second pass produces a sharper diagnosis of the proof-only flaw.
-3. Mark the result for Stage 4 stress-test with the new framing — the defender should focus on whether the alternative argument actually closes the gap, not on whether the original proof was sound.
-4. Do **not** dispatch another `find-counterexample` on this result. The CX hunt has already failed; the issue is provably not about result-falsity.
-
-This feedback loop targets one of the largest false-positive sources in the original pipeline: audits that flag `likely_flawed` based on perceived proof gaps, then surface a confused arbiter verdict when CX hunt fails. The tightened second pass converts that into a clean "result holds, proof needs rewriting" finding.
-
-### Stage 4: stress-test-defense (defender + arbiter subagents)
-
-For **every** flagged result (`uncertain` / `likely_flawed` / `flawed`) — whether it has a constructed counterexample, a counterexample hunt that returned `no_counterexample`, or no falsifiable issue at all:
-
-1. Dispatch the `defend-finding` subagent with: full paper text, audit, counterexample (if any), mode. When the defense Markdown returns, write it to `proofreader-report/defenses/<label>.md`.
-2. **After** the defender returns, dispatch the `arbitrate-finding` subagent with: full paper text, audit, defense, counterexample (if any), mode. When the arbiter Markdown returns, write it to `proofreader-report/arbiters/<label>.md`.
-
-The arbiter must be a separate Agent call — do NOT pass the defender's intermediate context, only its final Markdown output.
-
-If multiple stress-tests are independent, defenders for different results can run in parallel; arbiters must wait for their respective defenders first.
-
-Announce: *"Stage 4: stress-testing N findings…"* and report each verdict.
-
-### Stage 5: writeup-finding (inline, per confirmed finding)
-
-For each result the arbiter verdicted as `true_positive` or `likely_true_positive`, invoke the `writeup-finding` skill inline. Use the format specified in the user's argument (default Markdown for the orchestrator).
-
-Save each writeup to `proofreader-report/findings/<label>.<ext>`.
-
-### Final assembly
-
-Produce `proofreader-report/report.md` — the top-level summary that links to every other artifact in the directory:
-
-```markdown
-# Proofreader Report: <paper title>
-
-**Mode**: rigorous | adversarial
-**Date**: <ISO date>
-**Paper**: <path to input PDF or .tex>
-
-## Summary
-
-- Paper scores: …
-- Formal results: <N total>, <K flagged>, <C confirmed flaws>
-- **Extraction basis**: latex_source | pdf_text_clean | **pdf_text_with_ocr** — when the input was a PDF and any equation had to be OCR'd from a page image, say so here and point to the OCR transcriptions section below.
-
-Stage outputs: [evaluation](evaluation.md) · [audits/](audits/) · [counterexamples/](counterexamples/) · [defenses/](defenses/) · [arbiters/](arbiters/) · [findings/](findings/)
-
-## OCR-based equations  *(include only when the input was a PDF and at least one equation was OCR'd; omit otherwise)*
-
-Any finding or cleared result whose math was OCR'd from the page image (because `pymupdf4llm` dropped or mangled the equation) is listed here with its OCR transcription record and `Human-check` line, consolidated from the evaluation and audit stages. This is the single place the author checks the OCR'd math against the published PDF.
-
-- **<Result label> — Eq. (N), page P**: `<verbatim OCR transcription>` · **Human-check**: <ambiguous characters, e.g. ceiling-vs-bracket on page P>. → audit: [audits/<label>.md](audits/<label>.md)
-
-## Confirmed findings
-
-For each `true_positive` / `likely_true_positive`:
-- **<Result label>**: 1-line description. → [findings/<label>.md](findings/<label>.md) · audit: [audits/<label>.md](audits/<label>.md) · arbiter: [arbiters/<label>.md](arbiters/<label>.md)
-
-## Open questions
-
-For each `inconclusive` arbiter verdict:
-- **<Result label>**: what evidence would resolve it (typically a reference to retrieve). → [arbiters/<label>.md](arbiters/<label>.md)
-
-## Dismissed concerns
-
-For each `likely_false_positive` / `false_positive`:
-- **<Result label>**: brief reason the audit's concern did not hold up. Useful record so future-you doesn't accidentally re-flag. → [arbiters/<label>.md](arbiters/<label>.md)
-
-## Audits without falsifiable concerns (proof-style / expository only)
-
-For each result flagged in Stage 1 where Stage 2 found only proof-style/expository issues (no falsifiable counterexample surface):
-- **<Result label>**: list the suggested proof rewrites. CX was skipped (nothing to falsify), but the defender + arbiter still ran — the arbiter verdict is the resolution. → arbiter: [arbiters/<label>.md](arbiters/<label>.md) · audit: [audits/<label>.md](audits/<label>.md)
-```
-
-## Communication discipline
-
-- Announce each stage before starting it. Keep updates terse.
-- **PDF input**: ensure `prepare-paper-context` / `evaluate-paper` OCR'd any equation the parser dropped or mangled (Formula fidelity `ocr`). When the run rests on OCR'd math, set the report's Extraction basis to `pdf_text_with_ocr` and populate the OCR-based equations section so the author can spot-check the transcriptions. Never let a verdict on a load-bearing equation flow through on the parser's broken text.
-- If a stage produces zero candidates for the next stage, skip and say so.
-- If a subagent fails or returns an error, surface it; do not silently move on.
-- If the user's tool doesn't support subagents (Stages 3 and 4), warn the user that independence will be degraded and offer to run those stages inline with a clear `independence: degraded` flag in the report.
+## Tools without subagents
+If subagents are unavailable, warn the user that independence is degraded, offer to run Stages 3, 3b, and 4 inline, and mark the report `independence: degraded`.

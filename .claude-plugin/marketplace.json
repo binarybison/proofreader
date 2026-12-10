@@ -2,8 +2,7 @@
   "name": "binarybison",
   "description": "Local marketplace exposing the proofreader plugin from this repo.",
   "owner": {
-    "name": "Bryan C. Ward",
-    "email": "bryan.ward@vanderbilt.edu"
+    "name": "Bryan C. Ward"
   },
   "plugins": [
     {

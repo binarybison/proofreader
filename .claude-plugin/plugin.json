@@ -1,11 +1,19 @@
 {
   "name": "proofreader",
-  "version": "0.1.0",
-  "description": "Proofreader: an agentic LLM tool for pre-submission self-review of formal proof-based papers. Evaluate paper quality, audit proofs, hunt counterexamples agentically, stress-test findings via an independent defender/arbiter chain, and draft LaTeX or Markdown briefs for revision. Grounded in real-time systems but extensible via domain packs.",
+  "version": "2.0",
+  "description": "Proofreader: an agentic LLM tool for pre-submission self-review of formal proof-based papers. Inventory every formal result, audit proofs, hunt counterexamples agentically, optionally formalize results in Lean or Rocq on a foundational library for higher assurance (with a review document for checking the formalization against the paper), stress-test findings via an independent defender/arbiter chain, and draft briefs (Markdown, LaTeX, HTML or PDF) for revision. Field-neutral core patterns, with domain packs for subfields (real-time systems, network calculus).",
   "author": {
-    "name": "Bryan C. Ward",
-    "email": "bryan.ward@vanderbilt.edu"
+    "name": "Bryan C. Ward"
   },
   "homepage": "https://github.com/binarybison/proofreader",
-  "keywords": ["real-time-systems", "scheduling", "proofreading", "academic-writing", "proof-audit"]
+  "keywords": [
+    "real-time-systems",
+    "scheduling",
+    "proofreading",
+    "academic-writing",
+    "proof-audit",
+    "autoformalization",
+    "lean",
+    "rocq"
+  ]
 }
