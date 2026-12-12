@@ -15,7 +15,7 @@ Proofreader is written as a Claude Code plugin, and the same skills and agents r
 
 - **Python 3.9+**. The installer uses only the standard library.
 - **PyMuPDF** for PDF input: `pip install pymupdf pymupdf4llm`. `pymupdf4llm` is the preferred text extractor, and PyMuPDF renders PDF pages to images in tools that cannot open a PDF page directly.
-- **For the optional formalization stage**: a Lean 4 toolchain (`elan`) with your library built (e.g. `cd ~/lean/my-rt-library && lake exe cache get && lake build`), or Rocq with Prosa built. Prosa's opam package `coq-prosa` stops at 0.5 (Coq < 8.17), so for Rocq 9.x build it from source: clone `https://github.com/PROSA-Project/prosa` in an opam switch with `rocq-core` 9.0–9.1 and MathComp 2.4–2.5, run `make -j8` (about 5 minutes on 8 cores), and pass the checkout's path as `library=`. See the README's *Formalization* section. `/proofreader-setup` checks all of these, offers to install or build what is missing (only after you approve each step), and test-compiles your library.
+- **For the optional formalization stage**: a Rocq or Lean toolchain and a built library. For real-time systems papers we recommend Rocq with [Prosa](https://prosa.mpi-sws.org/); see [Rocq and Prosa](#rocq-and-prosa) below. For a Lean library, you need `elan` and the library built (e.g. `cd ~/lean/my-library && lake exe cache get && lake build`). `/proofreader-setup` checks all of these, offers to install or build what is missing (only after you approve each step), and test-compiles your library.
 
 Clone the repository once:
 
@@ -34,7 +34,70 @@ cd ~/proofreader
 
 **First run**: after installing, run `/proofreader-setup` (`$proofreader-setup` in Codex) in your working directory. It checks the prerequisites above and writes `.claude/proofreader.local.md` with your choices.
 
-**Settings**: standing choices (`mode`, `format`, `formalize`, `library`, `targets`, `hunt`, `budget`, `total_budget`, `fetch`, `domain`) go in `.claude/proofreader.local.md` in your working directory in every tool; see the [README Options table](../README.md#options).
+**Settings**: standing choices (`mode`, `format`, `formalize`, `library`, `opam_switch`, `targets`, `hunt`, `budget`, `total_budget`, `fetch`, `domain`) go in `.claude/proofreader.local.md` in your working directory in every tool; see the [README Options table](../README.md#options).
+
+## Rocq and Prosa
+
+Formalization is optional and library-agnostic, but for real-time systems papers [Prosa](https://prosa.mpi-sws.org/) is the exemplar: the established, readable Rocq library of definitions and proofs for schedulability analysis. `/proofreader-setup` installs it for you, step by step and with your approval, or prints the commands for you to run. The manual steps are below. Prosa's [README](https://gitlab.mpi-sws.org/RT-PROOFS/rt-proofs/-/blob/master/README.md) is the authority on versions. The commands below contain no version numbers: they install the latest Prosa release and let Prosa's own files pick the matching Rocq and MathComp.
+
+**1. opam**, the OCaml package manager through which Rocq and Prosa are distributed (skip if `opam --version` works):
+
+```sh
+brew install opam      # macOS; on Linux see https://opam.ocaml.org/doc/Install.html
+opam init
+```
+
+**2. Install the latest Prosa release.** Use whichever route gives you the latest release. Compare the latest release tag with the newest opam package:
+
+```sh
+git ls-remote --tags --refs https://github.com/PROSA-Project/prosa.git | sed 's#.*refs/tags/##' | sort -V | tail -1   # latest release
+gh api repos/rocq-prover/opam/contents/released/packages/rocq-prosa --jq '.[].name'                           # opam packages
+```
+
+(Without the GitHub CLI, browse https://github.com/rocq-prover/opam/tree/master/released/packages/rocq-prosa.) If opam has the latest release, use 2a; otherwise use 2b. Either way, creating a switch compiles OCaml, Rocq and MathComp, which takes a while.
+
+**2a. Released package**, when opam has the latest release. Install it in a dedicated, initially empty switch, so it cannot disturb your other OCaml or Rocq work and opam picks a compatible OCaml itself:
+
+```sh
+opam switch create proofreader-prosa --empty \
+  --repositories=default,rocq-released=https://rocq-prover.org/opam/released
+opam install --switch=proofreader-prosa rocq-prosa
+```
+
+Settings: `library: prosa`, `opam_switch: proofreader-prosa`.
+
+**2b. From source**, when opam trails the latest release, or to browse or modify Prosa. Prosa's own script creates a switch pinned to the Rocq and MathComp versions the checked-out release requires (it also installs CoqEAL, which only Prosa's optional POET refinements need):
+
+```sh
+git clone https://gitlab.mpi-sws.org/RT-PROOFS/rt-proofs.git ~/prosa   # mirror: https://github.com/PROSA-Project/prosa
+cd ~/prosa
+git checkout "$(git tag --sort=-v:refname | head -1)"                  # latest release
+less scripts/mk-opam-switch.sh                                          # read it first: it names the switch it creates
+bash scripts/mk-opam-switch.sh
+opam exec --switch=<switch-it-created> -- make -j"$(getconf _NPROCESSORS_ONLN)"
+```
+
+Settings: `library: ~/prosa` (absolute path), `opam_switch: <switch-it-created>`.
+
+**3. Test.** Prosa built under one Rocq version cannot be loaded by another (Rocq reports a *bad version number*), which is why Proofreader records the switch. Check that a one-line import compiles:
+
+```sh
+printf 'Require Import prosa.model.task.concept.\n' > /tmp/prosa_test.v
+opam exec --switch=<switch> -- rocq c -w -notation-overridden -R ~/prosa prosa /tmp/prosa_test.v
+# released package: use proofreader-prosa and drop  -R ~/prosa prosa
+```
+
+Then save the settings in `.claude/proofreader.local.md` (or let `/proofreader-setup` write them):
+
+```markdown
+---
+formalize: rocq
+library: /Users/you/prosa        # or: prosa, for the released package
+opam_switch: <switch>            # or: proofreader-prosa
+---
+```
+
+**Other Rocq libraries** work the same way: build the library in an opam switch, and set `library:` to its checkout path and `opam_switch:` to the switch. Proofreader reads the logical name from the library's `_CoqProject`.
 
 ---
 

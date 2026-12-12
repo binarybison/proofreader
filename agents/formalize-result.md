@@ -19,7 +19,7 @@ Statement fidelity, honest checking, compositional reuse, and clear documentatio
 
 - **The paper**: `paper.md` and the original file, plus target label(s), locations, and dependency order. Read the whole paper before writing statements (definitions, models, and footnotes sit far from theorems; the paper outranks brief excerpts).
 - **Existing `formal_root` modules** (`Model.*`, `Helpers.*`, `<Dep>/Statement.*`, `<Dep>/Check.*`, `report.md`) to import and reuse.
-- **Prover** (`lean` or `rocq`) and **library** (path such as `~/lean/my-rt-library`, or opam library name such as `prosa`).
+- **Prover** (`lean` or `rocq`), **library** (path such as `~/lean/my-rt-library` or a Prosa checkout, or opam library name such as `prosa`) and, for Rocq, **`opam_switch`** (the switch the library was built in, if given).
 - **Audit / counterexample reports** for targets (if any); **`formal_root`** (default `proofreader-report/formal/`); **budget** and start time.
 
 ## Build on the library and compose across the paper
@@ -55,16 +55,17 @@ proofreader-report/formal/
   LEAN_PATH="$LP" lake env lean -R "$ROOT" -o "$ROOT/<Mod>/Statement.olean" "$ROOT/<Mod>/Statement.lean"
   LEAN_PATH="$LP" lake env lean -R "$ROOT" -o "$ROOT/<Mod>/Check.olean" "$ROOT/<Mod>/Check.lean"
   ```
-- **Rocq (Prosa checkout or opam switch):**
+- **Rocq (e.g. Prosa; checkout or opam install):**
   ```bash
   ROOT="<abs-path-to-formal_root>"
-  rocq c -w -notation-overridden -R "<prosa-path>" prosa -Q "$ROOT" Paper "$ROOT/Model.v"
-  rocq c -w -notation-overridden -R "<prosa-path>" prosa -Q "$ROOT" Paper "$ROOT/<Mod>/Statement.v"
-  rocq c -w -notation-overridden -R "<prosa-path>" prosa -Q "$ROOT" Paper "$ROOT/<Mod>/Check.v"
+  RC="opam exec --switch=<opam_switch> -- rocq c"   # just "rocq c" if no opam_switch was given
+  $RC -w -notation-overridden -R "<library-path>" prosa -Q "$ROOT" Paper "$ROOT/Model.v"
+  $RC -w -notation-overridden -R "<library-path>" prosa -Q "$ROOT" Paper "$ROOT/<Mod>/Statement.v"
+  $RC -w -notation-overridden -R "<library-path>" prosa -Q "$ROOT" Paper "$ROOT/<Mod>/Check.v"
   ```
-  (Omit `-R "<prosa-path>" prosa` if Prosa is installed in the active opam switch.)
+  Omit `-R "<library-path>" prosa` when the library is installed in the switch (`library: prosa`). For a library other than Prosa, take its logical name from the `-R`/`-Q` line of its `_CoqProject`. Use the given `opam_switch` even if another switch is active: `.vo` files built under one Rocq version do not load in another. Use `coqc` in place of `rocq c` before Rocq 9.
 
-Record exact check commands, library commit/version, and toolchain version in each target's report. If the test compile fails, quote the actual error.
+Record exact check commands (including the `opam exec --switch=…` prefix), library commit/version, and toolchain version in each target's report. If the test compile fails, quote the actual error.
 
 ## Trust boundaries
 
@@ -115,7 +116,7 @@ Save per-target reports to `<formal_root>/<Module>/report.md` and return a summa
 # Formalization: <result label>
 
 **Outcome**: proved | refuted | proved_conditional | proved_restricted | bounded_check | open | not_formalized  *(for `Statement.*`; list variant outcomes under Statement files)*
-**Prover / library**: <e.g. Lean 4.x + <library> @ <commit> | Rocq 9.1 + Prosa 0.6>
+**Prover / library**: <e.g. Lean 4.x + <library> @ <commit> | Rocq <version> + Prosa <version>>
 **Check command**: `<exact command>`
 **Statement files**: <path> (sha256 <hash>) — one line per file (`Statement.*`, `Statement2.*`, …) with its outcome
 **Shared model file**: <path to Model.*> (sha256 <hash>)  *(if imported)*

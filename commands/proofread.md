@@ -1,6 +1,6 @@
 ---
 description: End-to-end Proofreader pass on a paper. Evaluates, audits flagged proofs (one per result), hunts counterexamples in fresh subagents, optionally formalizes results in Lean or Rocq on a foundational library, stress-tests findings via fresh defender + arbiter subagents, and writes the results into a structured report directory.
-argument-hint: <paper.pdf|.tex> [mode=adversarial|rigorous] [format=markdown|latex|html|pdf] [out=<dir>] [formalize=off|lean|rocq] [library=<path|name>] [targets=flagged|all|<labels>] [hunt=auto|full|audit] [budget=<minutes>] [total_budget=<minutes>] [fetch=yes|no|ask] [domain=<pack>[,<pack>]]
+argument-hint: <paper.pdf|.tex> [mode=adversarial|rigorous] [format=markdown|latex|html|pdf] [out=<dir>] [formalize=off|lean|rocq] [library=<path|name>] [opam_switch=<name>] [targets=flagged|all|<labels>] [hunt=auto|full|audit] [budget=<minutes>] [total_budget=<minutes>] [fetch=yes|no|ask] [domain=<pack>[,<pack>]]
 ---
 
 # /proofread
@@ -14,6 +14,7 @@ Run the full Proofreader pipeline on `$ARGUMENTS` (paper `.pdf` or `.tex` path p
 | `out` | `proofreader-report/` | Report directory. |
 | `formalize` | `off` | `lean` or `rocq` enables Stage 3b formalization. |
 | `library` | — | Foundational library path (e.g. `~/lean/my-rt-library`) or name (e.g. `prosa` in active opam switch). |
+| `opam_switch` | — | Rocq only: the opam switch the library was built in (e.g. `proofreader-prosa`); check commands run through `opam exec --switch=…`. Unset: the active switch. |
 | `targets` | `flagged` | Results to formalize: `flagged`, `all`, or comma-separated labels. |
 | `hunt` | `auto` | Counterexample hunts on flagged results: `auto` (full if audit found a falsifiable issue, short elsewhere), `full` (full on all flagged), `audit` (only where audit found a falsifiable issue). |
 | `budget` | — | Soft minutes per open-ended subagent (`find-counterexample`, `formalize-result`). |
@@ -23,7 +24,7 @@ Run the full Proofreader pipeline on `$ARGUMENTS` (paper `.pdf` or `.tex` path p
 
 Read defaults for unset options from the YAML frontmatter of `.claude/proofreader.local.md` in the working directory first, by exact path (hidden-file-skipping searches miss it).
 
-If `formalize` is on with no `library`, ask the user which library to use (naming obvious candidates, and `/proofreader-setup` to find, build and save one); only formalize from scratch if explicitly requested.
+If `formalize` is on with no `library`, ask the user which library to use (naming obvious candidates: Prosa for real-time systems papers, Mathlib for mathematics; and `/proofreader-setup` to find, install and save one); only formalize from scratch if explicitly requested.
 
 ## Pipeline
 
@@ -65,7 +66,7 @@ proofreader-report/
 Present a short plan and wait for confirmation (unless `confirm` was passed):
 - stages and approximate counts (evaluate, audit ~N, hunt ~M full / ~Q short, formalize ~F with `<prover>` on `<library>`, stress-test flagged, writeup confirmed);
 - note that cost and wall-clock time vary widely and are dominated by Stages 3, 3b, and 4 (do not invent token/time estimates);
-- **preflight** when `formalize` is on: test-compile a two-line file importing one library module, in a temporary directory, with `formalize-result`'s check command. On failure, show the error and offer `formalize=off` or stopping to run `/proofreader-setup`, so a broken toolchain costs seconds, not most of a run;
+- **preflight** when `formalize` is on: test-compile a two-line file importing one library module, in a temporary directory, with `formalize-result`'s check command (through `opam_switch` when set). On failure, show the error and offer `formalize=off` or stopping to run `/proofreader-setup`, so a broken toolchain costs seconds, not most of a run;
 - if no `.claude/proofreader.local.md` exists, add one line suggesting `/proofreader-setup` to check tools and save standing settings;
 - if `fetch` is `ask`, ask once whether `defend-finding` and `verify-restatement` may fetch open-access cited sources (`fetch: yes` or `fetch: no` passed to subagents; respect double-blind/confidentiality declines).
 
@@ -82,7 +83,7 @@ Announce each stage and subagent outcome; if a stage yields no candidates, say s
 - **Antigravity**: `invoke_subagent` with `TypeName` = agent name; report arrives via message.
 
 ### Briefing subagents
-Pass all required inputs, `mode`, output path, and (for hunts/formalization) `budget` + start time (pick and log a default `budget` when unset so open-ended work has a bound). Do not override reasoning effort—subagents inherit the session's effort setting.
+Pass all required inputs, `mode`, output path, `library` and `opam_switch` (to `formalize-result`), and (for hunts/formalization) `budget` + start time (pick and log a default `budget` when unset so open-ended work has a bound). Do not override reasoning effort—subagents inherit the session's effort setting.
 
 - **Managing `total_budget`**: record start time at Stage 0. Reserve ~20–25% of `total_budget` (at least ~5–10 min on short runs) for Stages 4–5 and `report.md`. Cap open-ended subagents at `min(budget, remaining_before_reserve)` (give reviewer, defender, and arbiter ~`budget/2` each). When pre-reserve time expires, stop new hunts/formalizations (prioritizing headline/high-severity targets), list skipped targets under *Open questions*, and finish Stage 4 + `report.md` (marking unadjudicated items `inconclusive` if completely out of time).
 - **Whole-paper rule**: pass paths to `paper.md` and the original paper plus target label/location (never excerpts alone). Pass `model-map.md` and domain-pack paths to every stage after Stage 1 *except* `review-formal-statement`. Append any *Model map additions* reported by later stages to `model-map.md`'s *Found later in the run* before subsequent dispatches.

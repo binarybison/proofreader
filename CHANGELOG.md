@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Prosa as the exemplar formalization library.** `/proofreader-setup` now installs Rocq and [Prosa](https://prosa.mpi-sws.org/) for real-time papers, step by step and only with your approval. It installs the latest Prosa release: it compares the latest release tag with the newest `rocq-prosa` opam package, and recommends the package (in a dedicated switch, `proofreader-prosa`) when opam has the latest release, otherwise a source checkout of the latest release built in a switch made by Prosa's own `scripts/mk-opam-switch.sh`. No Prosa, Rocq or OCaml version is hardcoded. A guide-only option prints the full command sequence for you to run yourself. Setup checks every opam switch for a Prosa that compiles, not only the active one. Proofreader stays library-agnostic: Lean projects and other Rocq libraries are set up the same way.
+- **`opam_switch` setting** (Rocq). `/proofreader-setup` records the switch the library was built in, and `/proofread`'s preflight and `formalize-result`'s check commands run through `opam exec --switch=…`. A library built under one Rocq version does not load under another, so formalization no longer depends on which switch the shell has active.
+- [`docs/install.md`](docs/install.md#rocq-and-prosa) documents the manual Rocq and Prosa installation.
+
+### Changed
+- `formalize-result` accepts Rocq libraries other than Prosa, taking the logical name from the library's `_CoqProject`.
+- Setup's test compile imports a single Prosa module (the previous `all_ssreflect` import is deprecated since MathComp 2.5).
+
+### Fixed
+- The documentation said Prosa's opam package stopped at 0.5, so Rocq 9 users had to build from source. Prosa is now published for Rocq 9 as `rocq-prosa` in the Rocq opam repository, though the package can trail the latest release.
+
 ## 2.0 — 2026-12-10
 
 See [`docs/v2-design.md`](docs/v2-design.md) for the reasoning behind each change. The harness revisions follow [*Unhobbling agent harnesses*](https://claude.dev/blog/unhobbling-agent-harnesses).

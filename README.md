@@ -10,7 +10,7 @@ An agentic LLM tool for pre-submission self-review of formal proof-based papers.
 
 See the [CHANGELOG](CHANGELOG.md) for the full list, and *Upgrading from 1.x* there for changed defaults.
 
-- **Optional formalization in Lean or Rocq** on a library you name (`/proofreader-setup` helps you find, build and test it), with an independent review of every formal statement and a formalization review document for you to check the statements against the paper. A compiled proof is not a certificate; read [Limits of formalization](#limits-of-formalization) before relying on one.
+- **Optional formalization in Lean or Rocq** on a library you name, with [Prosa](https://prosa.mpi-sws.org/) as the exemplar for real-time systems (`/proofreader-setup` can install Prosa and Rocq for you, or find, build and test another library), with an independent review of every formal statement and a formalization review document for you to check the statements against the paper. A compiled proof is not a certificate; read [Limits of formalization](#limits-of-formalization) before relying on one.
 - **Model map.** Stage 1 writes `model-map.md`, the paper's model made precise: what each concept means, which assumptions are stated or only implicit, boundary cases, and readings the paper leaves open. The audit, counterexample hunt, formalizer, defender and arbiter all work from it, and later stages add what they discover.
 - **Field-neutral flaw patterns plus domain packs.** The core patterns apply to any formal paper; real-time systems and network calculus knowledge lives in [domain packs](#domain-packs) chosen per paper.
 - **More hunting, sharper outcomes.** Every flagged result gets a counterexample hunt (full or short), every stage reads the whole paper, and a counterexample to a proof step is reported separately from a counterexample to the theorem.
@@ -41,7 +41,7 @@ These run in fresh, isolated contexts. The main conversation dispatches them and
 | `find-counterexample` | Adversarial CX hunt for a flagged result: a full hunt on the audit's attack surfaces, or a short sweep of small instances and boundary values. Writes and runs Python to verify. Isolated context keeps the noisy iteration out of the main conversation. |
 | `defend-finding` | Mounts the strongest legitimate defense of the paper against an audit finding. Fresh context means the defender has no idea about the eventual arbiter — and no incentive to soften its case in anticipation. May fetch cited references unless `fetch=no`. |
 | `arbitrate-finding` | Impartial adjudicator. Reads paper + audit + defense (+ optional counterexample) with **fresh eyes** and renders a true/false-positive verdict with a flaw taxonomy. |
-| `formalize-result` | *Optional.* Formalizes a result, dependency chain, or paper in Lean or Rocq as one shared module tree on a foundational library (e.g. [Prosa](#formalization-optional) for Rocq, or a Lean library), reusing already-proved lemmas across theorems, probing stuck subgoals for counterexamples, and kernel-checking proofs or refutations. |
+| `formalize-result` | *Optional.* Formalizes a result, dependency chain, or paper in Lean or Rocq as one shared module tree on a foundational library (e.g. [Prosa](#prosa-the-exemplar-library) for Rocq, or a Lean library), reusing already-proved lemmas across theorems, probing stuck subgoals for counterexamples, and kernel-checking proofs or refutations. |
 | `review-formal-statement` | *Optional.* Independently checks that a formal statement says what the paper claims — without seeing whether it was proved — and says what a proof or refutation of it does and does not establish. |
 | `verify-restatement` | When the paper restates a theorem from a cited source (`Theorem 1 (Liu-Layland)`), fetches the original (unless `fetch=no`) and compares — detects precondition drift, conclusion strengthening, quantifier-scope changes that propagate through the paper's downstream proofs. |
 
@@ -50,7 +50,7 @@ These run in fresh, isolated contexts. The main conversation dispatches them and
 | Command | What it does |
 |---|---|
 | `/proofread <paper.pdf>` | Full pipeline: `evaluate-paper` → `audit-proof` (per flagged result) → `find-counterexample` (per falsifiable audit, in subagents) → optionally `formalize-result` + `review-formal-statement` → `defend-finding` + `arbitrate-finding` (in subagents) → `writeup-finding` (and `writeup-formalization` when formalization ran). Writes a report directory. |
-| `/proofreader-setup` | One-time setup: checks PDF extraction, LaTeX and (for formalization) your Lean or Rocq toolchain, finds or builds a library such as Prosa (each install only after you approve it), test-compiles it, and saves your standing settings to `.claude/proofreader.local.md`. Run it once per project, or with `check` to verify an existing setup. |
+| `/proofreader-setup` | One-time setup: checks PDF extraction, LaTeX and (for formalization) your Lean or Rocq toolchain, installs Prosa and Rocq or finds or builds another library (each install only after you approve it, or as step-by-step commands for you to run), test-compiles it, and saves your standing settings to `.claude/proofreader.local.md`. Run it once per project, or with `check` to verify an existing setup. |
 | `/stress-test-defense <result>` | Dispatches the defender subagent, then the arbiter subagent, then synthesizes their outputs. Use when you want to gut-check whether an audit finding is real. |
 | `/diff-proofread <old> <new>` | Compares two versions of a draft and reports what was fixed, what regressed, what's new, and what's unchanged. Use it across revision rounds to confirm fixes took and to catch regressions early. |
 
@@ -88,7 +88,7 @@ The marketplace name (`binarybison`) comes from `.claude-plugin/marketplace.json
 
 After install, skills auto-load on relevant prompts; subagents are dispatchable by the orchestrators or by name; `/proofread`, `/proofreader-setup`, `/stress-test-defense` and `/diff-proofread` are available as slash commands.
 
-**Then run `/proofreader-setup`** in the directory where you will work on your paper. It checks what Proofreader needs, offers to install what is missing, and, if you want formalization, finds or builds your Lean or Rocq library and confirms it compiles.
+**Then run `/proofreader-setup`** in the directory where you will work on your paper. It checks what Proofreader needs, offers to install what is missing, and, if you want formalization, installs Rocq and [Prosa](#prosa-the-exemplar-library) for you (or walks you through it), or finds or builds another Lean or Rocq library, and confirms it compiles.
 
 ### Codex, OpenCode and Antigravity
 
@@ -121,7 +121,7 @@ First time? Run `/proofreader-setup` once to check your tools and save your sett
 With formalization and a time cap:
 
 ```text
-> /proofread papers/my-draft.tex formalize=lean library=~/lean/my-rt-library budget=20 total_budget=60
+> /proofread papers/my-draft.tex formalize=rocq library=prosa budget=20 total_budget=60
 ```
 
 ## Options
@@ -134,7 +134,8 @@ Pass any of these after `/proofread <paper.pdf|.tex>` (or `$proofread` in Codex)
 | `format` | `markdown` | Output format for confirmed finding briefs and the formalization review: `markdown`, `latex`, `html`, or `pdf` (compiled from LaTeX, `.tex` kept). `report.md` is always Markdown. |
 | `out` | `proofreader-report/` | Output report directory. |
 | `formalize` | `off` | Turn on Stage 3b formalization: `off`, `lean`, or `rocq`. See [Formalization](#formalization-optional). |
-| `library` | — | Foundational library to formalize against: a local path (e.g. `~/lean/my-rt-library` or a Prosa checkout) or `prosa` (if installed in your active opam switch). |
+| `library` | — | Foundational library to formalize against: `prosa` (installed with opam), a local path to a Prosa checkout or another Rocq library, or a Lean project (e.g. `~/lean/my-rt-library`). |
+| `opam_switch` | — | Rocq only: the opam switch the library was built in (e.g. `proofreader-prosa`). `/proofreader-setup` records it so runs use the right Rocq whatever switch your shell has active. Unset: the active switch. |
 | `targets` | `flagged` | Which results to formalize when `formalize` is on: `flagged`, `all`, or a comma-separated list of labels (e.g. `theorem-3,lemma-5`). |
 | `hunt` | `auto` | Counterexample hunt policy on flagged results: `auto` (full hunt if the audit found a falsifiable issue, short sweep of small instances/boundaries elsewhere), `full` (full hunt on every flagged result), or `audit` (only where the audit found a falsifiable issue). |
 | `budget` | — | Soft time budget in minutes **per open-ended subagent** (each full counterexample hunt or formalization pass; short hunts get `min(8, budget)`). Unset: the orchestrator picks a default and logs it in *Run record*. |
@@ -148,8 +149,9 @@ Example `.claude/proofreader.local.md`:
 ```markdown
 ---
 mode: rigorous
-formalize: lean
-library: ~/lean/my-rt-library
+formalize: rocq
+library: prosa
+opam_switch: proofreader-prosa
 targets: flagged
 hunt: auto
 budget: 20
@@ -367,11 +369,16 @@ If you want general writing review, run a separate tool. If you want proof scrut
 A counterexample hunt that finds nothing is weak evidence: it sampled the space and came back empty. With `formalize=lean` or `formalize=rocq`, `/proofread` adds Stage 3b to formalize the paper's target results and settle them with a kernel check.
 
 ```text
-> /proofread papers/my-draft.tex formalize=lean library=~/lean/my-rt-library
-> /proofread papers/my-draft.tex formalize=rocq library=prosa targets=theorem-3,lemma-5 budget=25 total_budget=90
+> /proofread papers/my-draft.tex formalize=rocq library=prosa
+> /proofread papers/my-draft.tex formalize=rocq library=~/prosa targets=theorem-3,lemma-5 budget=25 total_budget=90
+> /proofread papers/my-draft.tex formalize=lean library=~/lean/my-math-project
 ```
 
-**Name a library.** `/proofreader-setup` will find one you already have, or help you build Prosa or create a Mathlib project, test that it compiles, and save it as your default `library`. Formal statements are built on the library's definitions of tasks, schedules, policies and schedulability rather than on definitions invented for the occasion. The library's definitions have been reviewed, so statements inherit their rigor, and nothing foundational has to be rebuilt per paper. For real-time systems, [Prosa](https://prosa.mpi-sws.org/) (Rocq) is the established choice; for Lean, use any library built on Mathlib that defines the scheduling concepts your paper needs. The formalizer never modifies the library: it writes its files into `proofreader-report/formal/` and checks them against the library's build, recording the exact check command, library version, and toolchain.
+**Name a library.** Proofreader is library-agnostic: it formalizes on any Lean or Rocq library you name. Formal statements are built on the library's definitions (for a real-time paper: tasks, jobs, arrival sequences, schedules, policies and schedulability) rather than on definitions invented for the occasion. The library's definitions have been reviewed, so statements inherit their rigor, and nothing foundational has to be rebuilt per paper. The formalizer never modifies the library: it writes its files into `proofreader-report/formal/` and checks them against the library's build, recording the exact check command, library version, and toolchain.
+
+- **Real-time systems: Rocq with [Prosa](#prosa-the-exemplar-library)** (recommended; see below).
+- **Mathematics and theory: Lean with Mathlib**, or a Lean library built on it. There is no established Lean library for real-time scheduling today.
+- **Any other Lean project or Rocq development** you already use: pass its path as `library=`.
 
 **Paper-wide composition, not isolated copies.** All formalized results for a paper live in one shared multi-module tree under `proofreader-report/formal/`: shared paper-specific definitions go once in `Model.lean|.v` (append-only), shared helper lemmas in `Helpers.lean|.v`, and each result in `<Module>/Statement.*` + `<Module>/Check.*` (using valid module names like `Lemma1`, `Theorem4`). Coupled dependency chains can be formalized together in one pass, and downstream theorems import already-proved `<Dep>.Check` modules directly instead of copying the model or re-proving earlier lemmas.
 
@@ -388,6 +395,20 @@ A counterexample hunt that finds nothing is weak evidence: it sampled the space 
 **Check it yourself.** Only you can say for certain what your theorem means. The formalization review (`formalization-review.md`, or `.tex`/`.html`/`.pdf` per `format`; from `writeup-formalization`) puts everything that judgment needs in one place: the paper's text for each result, the formal statement verbatim, every model definition Proofreader wrote (the library's own definitions are trusted and only named), a formalization map from paper notions to library notions, the justification for each modeling choice, a part-by-part correspondence table, the independent review, the outcome with its axioms, and specific questions for you. It shows no proofs: the kernel has checked them, so your attention goes to what was proved.
 
 The arbiter reads the formal outcome through the review's verdict. A formal proof that the *result* holds does not show the *paper's proof* is sound, so proof-only findings survive formalization. See [Options](#options) above for `targets=`, `budget=`, `total_budget=`, and `.claude/proofreader.local.md`.
+
+### Prosa: the exemplar library
+
+[Prosa](https://prosa.mpi-sws.org/) is the established open-source Rocq library of definitions and proofs for real-time schedulability analysis, developed since 2016 by the MPI-SWS Real-Time Systems group and contributors. Prosa prioritizes readability, so that its specifications stay accessible to real-time researchers without a background in formal proofs. That matters here: the formalization review names the Prosa definitions each statement rests on, and you can read them and judge whether they say what your paper means. Prosa defines a trace-based semantics of system behavior (`behavior/`), task, arrival and scheduling-policy models (`model/`), a large library of analysis facts (`analysis/`), and high-level results such as response-time analyses (`results/`). When Prosa already formalizes your result or a close variant, the formalizer starts from it.
+
+**Installing Prosa.** `/proofreader-setup` checks every opam switch for a Prosa that compiles, and otherwise offers to install one, each step shown to you before it runs:
+
+- **From source**: a checkout of the latest release, built in a switch created by Prosa's own `scripts/mk-opam-switch.sh`. Use `library=<checkout path>`. This is the route when the opam repository trails the newest Prosa release, and for browsing or modifying Prosa.
+- **Released package**: a dedicated opam switch, `proofreader-prosa`, with the `rocq-prosa` package from the Rocq opam repository. Use `library=prosa`.
+
+Setup checks the latest release tag against the newest opam package and recommends whichever route installs the latest release.
+- **Guide only**: the complete command sequence, for you to run yourself.
+
+Setup records `library` and `opam_switch` in `.claude/proofreader.local.md`. [docs/install.md](docs/install.md#rocq-and-prosa) gives the manual commands. If you publish a formalization built on Prosa after vetting it, cite Prosa as well (see its [publications page](https://prosa.mpi-sws.org/publications.html)).
 
 ### Limits of formalization
 
